@@ -1,9 +1,9 @@
-// canxele_loader.mm — Magic Tiles 3 IL2CPP Native Engine Bot v2 (0-Calibration, Any Speed!)
-// Uses exported UnityFramework il2cpp_* C API (zero JIT, zero hardcoded offsets):
-//  1. Engine AutoPlay: GamePlayCore.set_IsAutoplay(true) — built-in Amanotes engine AI
-//  2. Stealth IL2CPP Auto-Perfect: keeps _isAutoPlay=false, reads GamePlayCore.activeTiles +
-//     GetCurrentPerfectLineY() at 60-120Hz and calls TileBase.Hit(perfectPos, false) + LongTile finish
-//  3. Dev Tools: GMTool.ShowGM() / ApprovalProcessManager.Enable() + CanxeloHost (menu.html via 3105)
+// canxele_loader.mm — Magic Tiles 3 IL2CPP Engine Bot v3 (Fixed non-generic FindObjectsOfType!)
+// Features (0 manual calibration, works on Short, Long, Swipe, Slider/Twisted, Double & Extreme Speed):
+//  1. Engine AI (Default ON): activates GamePlayCore.set_IsAutoplay(true) — Amanotes built-in AI
+//  2. Stealth 100% IL2CPP: keeps _isAutoPlay=false, reads GamePlayCore.activeTiles + GetCurrentPerfectLineY(),
+//     triggers TileBase.Hit(pos, false) + OnSwipeSuccess() + CompleteTile() for curved/swipe/long tiles
+//  3. AutoStart Tile + GMTool / VIP + ApprovalProcessManager (Assembly-ACM.dll)
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -14,9 +14,6 @@
 #import <stdlib.h>
 #import <string.h>
 
-// ============================================================================
-// IL2CPP C API dynamic bindings (all 18 verified exported in UnityFramework)
-// ============================================================================
 typedef void Il2CppDomain;
 typedef void Il2CppAssembly;
 typedef void Il2CppImage;
@@ -28,38 +25,39 @@ typedef void FieldInfo;
 typedef void MethodInfo;
 typedef void Il2CppException;
 
-typedef struct {
-    float x;
-    float y;
-    float z;
-} Vec3;
+typedef struct { float x; float y; float z; } Vec3;
 
-static Il2CppDomain*  (*fn_domain_get)(void) = NULL;
+static Il2CppDomain*          (*fn_domain_get)(void) = NULL;
 static const Il2CppAssembly** (*fn_domain_get_assemblies)(const Il2CppDomain*, size_t*) = NULL;
-static const Il2CppImage* (*fn_assembly_get_image)(const Il2CppAssembly*) = NULL;
-static const char*    (*fn_image_get_name)(const Il2CppImage*) = NULL;
-static Il2CppClass*   (*fn_class_from_name)(const Il2CppImage*, const char*, const char*) = NULL;
-static const Il2CppType* (*fn_class_get_type)(Il2CppClass*) = NULL;
-static Il2CppObject*  (*fn_type_get_object)(const Il2CppType*) = NULL;
-static FieldInfo*     (*fn_class_get_field_from_name)(Il2CppClass*, const char*) = NULL;
-static void           (*fn_field_get_value)(Il2CppObject*, FieldInfo*, void*) = NULL;
-static void           (*fn_field_set_value)(Il2CppObject*, FieldInfo*, void*) = NULL;
-static const MethodInfo* (*fn_class_get_method_from_name)(Il2CppClass*, const char*, int) = NULL;
-static Il2CppObject*  (*fn_runtime_invoke)(const MethodInfo*, void*, void**, Il2CppException**) = NULL;
-static void*          (*fn_thread_attach)(Il2CppDomain*) = NULL;
-static void*          (*fn_object_unbox)(Il2CppObject*) = NULL;
-static Il2CppClass*   (*fn_object_get_class)(Il2CppObject*) = NULL;
-static const char*    (*fn_class_get_name)(Il2CppClass*) = NULL;
-static uint32_t       (*fn_array_length)(Il2CppArray*) = NULL;
-static size_t         (*fn_array_header_size)(void) = NULL;
+static const Il2CppImage*     (*fn_assembly_get_image)(const Il2CppAssembly*) = NULL;
+static const char*            (*fn_image_get_name)(const Il2CppImage*) = NULL;
+static Il2CppClass*           (*fn_class_from_name)(const Il2CppImage*, const char*, const char*) = NULL;
+static const Il2CppType*      (*fn_class_get_type)(Il2CppClass*) = NULL;
+static Il2CppObject*          (*fn_type_get_object)(const Il2CppType*) = NULL;
+static FieldInfo*             (*fn_class_get_field_from_name)(Il2CppClass*, const char*) = NULL;
+static void                   (*fn_field_get_value)(Il2CppObject*, FieldInfo*, void*) = NULL;
+static void                   (*fn_field_set_value)(Il2CppObject*, FieldInfo*, void*) = NULL;
+static const MethodInfo*      (*fn_class_get_method_from_name)(Il2CppClass*, const char*, int) = NULL;
+static const MethodInfo*      (*fn_class_get_methods)(Il2CppClass*, void**) = NULL;
+static const char*            (*fn_method_get_name)(const MethodInfo*) = NULL;
+static uint32_t               (*fn_method_get_param_count)(const MethodInfo*) = NULL;
+static bool                   (*fn_method_is_generic)(const MethodInfo*) = NULL;
+static Il2CppObject*          (*fn_runtime_invoke)(const MethodInfo*, void*, void**, Il2CppException**) = NULL;
+static void*                  (*fn_thread_attach)(Il2CppDomain*) = NULL;
+static void*                  (*fn_object_unbox)(Il2CppObject*) = NULL;
+static Il2CppClass*           (*fn_object_get_class)(Il2CppObject*) = NULL;
+static const char*            (*fn_class_get_name)(Il2CppClass*) = NULL;
+static uint32_t               (*fn_array_length)(Il2CppArray*) = NULL;
+static size_t                 (*fn_array_header_size)(void) = NULL;
 
 static BOOL gIl2cppReady = NO;
 static Il2CppDomain *gDomain = NULL;
 
-// Cached Unity / MagicTiles3 IL2CPP metadata pointers
+// Cached Unity / MagicTiles3 IL2CPP handles
 static Il2CppClass *cls_UnityObject   = NULL;
 static FieldInfo   *fld_CachedPtr     = NULL;
-static const MethodInfo *m_FindObj    = NULL;
+static const MethodInfo *m_FindObjs2  = NULL; // non-generic FindObjectsOfType(Type, bool)
+static const MethodInfo *m_FindObjs1  = NULL; // non-generic FindObjectsOfType(Type)
 
 static Il2CppClass *cls_Transform     = NULL;
 static const MethodInfo *m_GetPos     = NULL;
@@ -70,25 +68,16 @@ static FieldInfo   *fld_GPC_isAuto    = NULL;
 static FieldInfo   *fld_GPC_isPlaying = NULL;
 static FieldInfo   *fld_GPC_isEnded   = NULL;
 static FieldInfo   *fld_GPC_active    = NULL;
-static const MethodInfo *m_GPC_setAuto   = NULL;
-static const MethodInfo *m_GPC_getAuto   = NULL;
-static const MethodInfo *m_GPC_perfY     = NULL;
+static const MethodInfo *m_GPC_setAuto = NULL;
+static const MethodInfo *m_GPC_perfY   = NULL;
 
 static Il2CppClass *cls_TileBase      = NULL;
 static FieldInfo   *fld_Tile_isHit    = NULL;
 static FieldInfo   *fld_Tile_sync     = NULL;
 static FieldInfo   *fld_Tile_trans    = NULL;
-static FieldInfo   *fld_Tile_startX   = NULL;
 static const MethodInfo *m_Tile_Hit      = NULL;
 static const MethodInfo *m_Tile_GetYTop  = NULL;
 static const MethodInfo *m_Tile_OnHitEnd = NULL;
-
-static Il2CppClass *cls_TileLongCustom = NULL;
-static const MethodInfo *m_TLC_Complete = NULL;
-
-static Il2CppClass *cls_TileInputMgr  = NULL;
-static Il2CppObject *typeObj_TIM      = NULL;
-static const MethodInfo *m_TIM_SimTap = NULL;
 
 static Il2CppClass *cls_SceneCtrl     = NULL;
 static Il2CppObject *typeObj_SC       = NULL;
@@ -101,28 +90,25 @@ static const MethodInfo *m_GM_Vip     = NULL;
 
 static Il2CppClass *cls_ApprovalMgr   = NULL;
 static Il2CppObject *typeObj_Appr     = NULL;
-static const MethodInfo *m_Appr_Enable = NULL;
+static const MethodInfo *m_Appr_Enable   = NULL;
 static const MethodInfo *m_Appr_ShowCtrl = NULL;
 
-// Runtime bot state
-// Mode: 0 = OFF, 1 = Engine AutoPlay (built-in GamePlayCore._isAutoPlay), 2 = Stealth IL2CPP Auto-Perfect
-static int      gBotMode        = 1;     // Default ON (Engine AutoPlay) so user can test immediately!
-static BOOL     gAutoStartTile  = NO;
-static float    gYMargin        = 0.12f; // Slight lead margin in world units for Stealth mode
+// Runtime state
+static int      gBotMode        = 1;     // 0=OFF, 1=Engine AI, 2=Stealth IL2CPP
+static BOOL     gAutoStartTile  = YES;   // Default ON so song starts smoothly
+static float    gYMargin        = 0.14f;
 static uint64_t gStealthHits    = 0;
 static uint64_t gLongCompletes  = 0;
+static uint64_t gSwipeHits      = 0;
 static Il2CppObject *gCachedGPC = NULL;
 static double   gLastFindTime   = 0.0;
 static double   gLastAutoStart  = 0.0;
 static BOOL     gEngineApplied  = NO;
 
 // ============================================================================
-// Helper: Resolve IL2CPP symbols & classes dynamically
+// IL2CPP helpers
 // ============================================================================
-static void* sym(const char *name) {
-    void *p = dlsym(RTLD_DEFAULT, name);
-    return p;
-}
+static void* sym(const char *name) { return dlsym(RTLD_DEFAULT, name); }
 
 static const Il2CppImage* find_image(const char *targetName) {
     if (!gDomain || !fn_domain_get_assemblies) return NULL;
@@ -137,6 +123,20 @@ static const Il2CppImage* find_image(const char *targetName) {
     return NULL;
 }
 
+static const MethodInfo* find_nongeneric_method(Il2CppClass *cls, const char *name, uint32_t paramCount) {
+    if (!cls || !fn_class_get_methods || !fn_method_get_name) return NULL;
+    void *iter = NULL;
+    const MethodInfo *m = NULL;
+    while ((m = fn_class_get_methods(cls, &iter)) != NULL) {
+        const char *mn = fn_method_get_name(m);
+        if (!mn || strcmp(mn, name) != 0) continue;
+        if (fn_method_get_param_count && fn_method_get_param_count(m) != paramCount) continue;
+        if (fn_method_is_generic && fn_method_is_generic(m)) continue;
+        return m;
+    }
+    return NULL;
+}
+
 static BOOL unity_obj_alive(Il2CppObject *obj) {
     if (!obj || !fld_CachedPtr || !fn_field_get_value) return NO;
     void *ptr = NULL;
@@ -144,51 +144,67 @@ static BOOL unity_obj_alive(Il2CppObject *obj) {
     return (ptr != NULL);
 }
 
-static Il2CppObject* find_object_of_type(Il2CppObject *sysTypeObj) {
-    if (!m_FindObj || !sysTypeObj) return NULL;
-    void *args[1] = { sysTypeObj };
+// Guaranteed non-generic UnityEngine.Object.FindObjectsOfType(Type, includeInactive)
+static Il2CppObject* find_first_object(Il2CppObject *sysTypeObj, BOOL includeInactive) {
+    if (!sysTypeObj) return NULL;
+    Il2CppArray *arr = NULL;
     Il2CppException *exc = NULL;
-    Il2CppObject *res = fn_runtime_invoke(m_FindObj, NULL, args, &exc);
-    if (exc || !res) return NULL;
-    return unity_obj_alive(res) ? res : NULL;
+    if (m_FindObjs2) {
+        uint8_t inc = includeInactive ? 1 : 0;
+        void *args[2] = { sysTypeObj, &inc };
+        arr = (Il2CppArray *)fn_runtime_invoke(m_FindObjs2, NULL, args, &exc);
+    } else if (m_FindObjs1) {
+        void *args[1] = { sysTypeObj };
+        arr = (Il2CppArray *)fn_runtime_invoke(m_FindObjs1, NULL, args, &exc);
+    }
+    if (exc || !arr) return NULL;
+    uint32_t len = fn_array_length ? fn_array_length(arr) : 0;
+    if (len == 0) return NULL;
+    size_t hdrSz = fn_array_header_size ? fn_array_header_size() : 32;
+    Il2CppObject **elems = (Il2CppObject **)((uint8_t *)arr + hdrSz);
+    for (uint32_t i = 0; i < len; i++) {
+        if (unity_obj_alive(elems[i])) return elems[i];
+    }
+    return NULL;
 }
 
 static BOOL init_il2cpp(NSMutableString *diagOut) {
     if (gIl2cppReady) return YES;
 
-    fn_domain_get               = (Il2CppDomain*(*)(void))sym("il2cpp_domain_get");
-    fn_domain_get_assemblies    = (const Il2CppAssembly**(*)(const Il2CppDomain*, size_t*))sym("il2cpp_domain_get_assemblies");
-    fn_assembly_get_image       = (const Il2CppImage*(*)(const Il2CppAssembly*))sym("il2cpp_assembly_get_image");
-    fn_image_get_name           = (const char*(*)(const Il2CppImage*))sym("il2cpp_image_get_name");
-    fn_class_from_name          = (Il2CppClass*(*)(const Il2CppImage*, const char*, const char*))sym("il2cpp_class_from_name");
-    fn_class_get_type           = (const Il2CppType*(*)(Il2CppClass*))sym("il2cpp_class_get_type");
-    fn_type_get_object          = (Il2CppObject*(*)(const Il2CppType*))sym("il2cpp_type_get_object");
-    fn_class_get_field_from_name = (FieldInfo*(*)(Il2CppClass*, const char*))sym("il2cpp_class_get_field_from_name");
-    fn_field_get_value          = (void(*)(Il2CppObject*, FieldInfo*, void*))sym("il2cpp_field_get_value");
-    fn_field_set_value          = (void(*)(Il2CppObject*, FieldInfo*, void*))sym("il2cpp_field_set_value");
+    fn_domain_get                 = (Il2CppDomain*(*)(void))sym("il2cpp_domain_get");
+    fn_domain_get_assemblies      = (const Il2CppAssembly**(*)(const Il2CppDomain*, size_t*))sym("il2cpp_domain_get_assemblies");
+    fn_assembly_get_image         = (const Il2CppImage*(*)(const Il2CppAssembly*))sym("il2cpp_assembly_get_image");
+    fn_image_get_name             = (const char*(*)(const Il2CppImage*))sym("il2cpp_image_get_name");
+    fn_class_from_name            = (Il2CppClass*(*)(const Il2CppImage*, const char*, const char*))sym("il2cpp_class_from_name");
+    fn_class_get_type             = (const Il2CppType*(*)(Il2CppClass*))sym("il2cpp_class_get_type");
+    fn_type_get_object            = (Il2CppObject*(*)(const Il2CppType*))sym("il2cpp_type_get_object");
+    fn_class_get_field_from_name  = (FieldInfo*(*)(Il2CppClass*, const char*))sym("il2cpp_class_get_field_from_name");
+    fn_field_get_value            = (void(*)(Il2CppObject*, FieldInfo*, void*))sym("il2cpp_field_get_value");
+    fn_field_set_value            = (void(*)(Il2CppObject*, FieldInfo*, void*))sym("il2cpp_field_set_value");
     fn_class_get_method_from_name = (const MethodInfo*(*)(Il2CppClass*, const char*, int))sym("il2cpp_class_get_method_from_name");
-    fn_runtime_invoke           = (Il2CppObject*(*)(const MethodInfo*, void*, void**, Il2CppException**))sym("il2cpp_runtime_invoke");
-    fn_thread_attach            = (void*(*)(Il2CppDomain*))sym("il2cpp_thread_attach");
-    fn_object_unbox             = (void*(*)(Il2CppObject*))sym("il2cpp_object_unbox");
-    fn_object_get_class         = (Il2CppClass*(*)(Il2CppObject*))sym("il2cpp_object_get_class");
-    fn_class_get_name           = (const char*(*)(Il2CppClass*))sym("il2cpp_class_get_name");
-    fn_array_length             = (uint32_t(*)(Il2CppArray*))sym("il2cpp_array_length");
-    fn_array_header_size        = (size_t(*)(void))sym("il2cpp_array_object_header_size");
+    fn_class_get_methods          = (const MethodInfo*(*)(Il2CppClass*, void**))sym("il2cpp_class_get_methods");
+    fn_method_get_name            = (const char*(*)(const MethodInfo*))sym("il2cpp_method_get_name");
+    fn_method_get_param_count     = (uint32_t(*)(const MethodInfo*))sym("il2cpp_method_get_param_count");
+    fn_method_is_generic          = (bool(*)(const MethodInfo*))sym("il2cpp_method_is_generic");
+    fn_runtime_invoke             = (Il2CppObject*(*)(const MethodInfo*, void*, void**, Il2CppException**))sym("il2cpp_runtime_invoke");
+    fn_thread_attach              = (void*(*)(Il2CppDomain*))sym("il2cpp_thread_attach");
+    fn_object_unbox               = (void*(*)(Il2CppObject*))sym("il2cpp_object_unbox");
+    fn_object_get_class           = (Il2CppClass*(*)(Il2CppObject*))sym("il2cpp_object_get_class");
+    fn_class_get_name             = (const char*(*)(Il2CppClass*))sym("il2cpp_class_get_name");
+    fn_array_length               = (uint32_t(*)(Il2CppArray*))sym("il2cpp_array_length");
+    fn_array_header_size          = (size_t(*)(void))sym("il2cpp_array_object_header_size");
 
     if (!fn_domain_get || !fn_class_from_name || !fn_runtime_invoke) {
-        [diagOut appendString:@"il2cpp symbols not loaded yet"];
+        [diagOut appendString:@"il2cpp not loaded yet"];
         return NO;
     }
-
     gDomain = fn_domain_get();
-    if (!gDomain) {
-        [diagOut appendString:@"il2cpp domain null"];
-        return NO;
-    }
+    if (!gDomain) { [diagOut appendString:@"domain null"]; return NO; }
     fn_thread_attach(gDomain);
 
     const Il2CppImage *imgCore = find_image("UnityEngine.CoreModule.dll");
     const Il2CppImage *imgGame = find_image("Assembly-CSharp.dll");
+    const Il2CppImage *imgAcm  = find_image("Assembly-ACM.dll");
     if (!imgCore || !imgGame) {
         [diagOut appendFormat:@"images missing core=%p game=%p", imgCore, imgGame];
         return NO;
@@ -197,7 +213,8 @@ static BOOL init_il2cpp(NSMutableString *diagOut) {
     cls_UnityObject = fn_class_from_name(imgCore, "UnityEngine", "Object");
     if (cls_UnityObject) {
         fld_CachedPtr = fn_class_get_field_from_name(cls_UnityObject, "m_CachedPtr");
-        m_FindObj     = fn_class_get_method_from_name(cls_UnityObject, "FindObjectOfType", 1);
+        m_FindObjs2   = find_nongeneric_method(cls_UnityObject, "FindObjectsOfType", 2);
+        m_FindObjs1   = find_nongeneric_method(cls_UnityObject, "FindObjectsOfType", 1);
     }
     cls_Transform = fn_class_from_name(imgCore, "UnityEngine", "Transform");
     if (cls_Transform) {
@@ -212,7 +229,6 @@ static BOOL init_il2cpp(NSMutableString *diagOut) {
         fld_GPC_isEnded   = fn_class_get_field_from_name(cls_GamePlayCore, "isEnded");
         fld_GPC_active    = fn_class_get_field_from_name(cls_GamePlayCore, "activeTiles");
         m_GPC_setAuto     = fn_class_get_method_from_name(cls_GamePlayCore, "set_IsAutoplay", 1);
-        m_GPC_getAuto     = fn_class_get_method_from_name(cls_GamePlayCore, "get_IsAutoplay", 0);
         m_GPC_perfY       = fn_class_get_method_from_name(cls_GamePlayCore, "GetCurrentPerfectLineY", 0);
     }
 
@@ -221,21 +237,9 @@ static BOOL init_il2cpp(NSMutableString *diagOut) {
         fld_Tile_isHit  = fn_class_get_field_from_name(cls_TileBase, "isHit");
         fld_Tile_sync   = fn_class_get_field_from_name(cls_TileBase, "reachedSync");
         fld_Tile_trans  = fn_class_get_field_from_name(cls_TileBase, "trans");
-        fld_Tile_startX = fn_class_get_field_from_name(cls_TileBase, "startX");
         m_Tile_Hit      = fn_class_get_method_from_name(cls_TileBase, "Hit", 2);
         m_Tile_GetYTop  = fn_class_get_method_from_name(cls_TileBase, "GetYTop", 0);
         m_Tile_OnHitEnd = fn_class_get_method_from_name(cls_TileBase, "OnHitCompleted", 0);
-    }
-
-    cls_TileLongCustom = fn_class_from_name(imgGame, "", "TileLongCustom");
-    if (cls_TileLongCustom) {
-        m_TLC_Complete = fn_class_get_method_from_name(cls_TileLongCustom, "CompleteTile", 0);
-    }
-
-    cls_TileInputMgr = fn_class_from_name(imgGame, "Amanotes", "TileInputManager");
-    if (cls_TileInputMgr) {
-        typeObj_TIM  = fn_type_get_object(fn_class_get_type(cls_TileInputMgr));
-        m_TIM_SimTap = fn_class_get_method_from_name(cls_TileInputMgr, "SimulateAutoPlayTap", 1);
     }
 
     cls_SceneCtrl = fn_class_from_name(imgGame, "", "GamePlaySceneController");
@@ -251,25 +255,27 @@ static BOOL init_il2cpp(NSMutableString *diagOut) {
         m_GM_Vip   = fn_class_get_method_from_name(cls_GMTool, "GM_ToggleSetVip", 0);
     }
 
-    cls_ApprovalMgr = fn_class_from_name(imgGame, "", "ApprovalProcessManager");
-    if (cls_ApprovalMgr) {
-        typeObj_Appr     = fn_type_get_object(fn_class_get_type(cls_ApprovalMgr));
-        m_Appr_Enable    = fn_class_get_method_from_name(cls_ApprovalMgr, "Enable", 0);
-        m_Appr_ShowCtrl  = fn_class_get_method_from_name(cls_ApprovalMgr, "ShowGameplayControl", 0);
+    if (imgAcm) {
+        cls_ApprovalMgr = fn_class_from_name(imgAcm, "", "ApprovalProcessManager");
+        if (cls_ApprovalMgr) {
+            typeObj_Appr    = fn_type_get_object(fn_class_get_type(cls_ApprovalMgr));
+            m_Appr_Enable   = fn_class_get_method_from_name(cls_ApprovalMgr, "Enable", 0);
+            m_Appr_ShowCtrl = fn_class_get_method_from_name(cls_ApprovalMgr, "ShowGameplayControl", 0);
+        }
     }
 
-    gIl2cppReady = (cls_GamePlayCore != NULL && m_FindObj != NULL);
-    [diagOut appendFormat:@"READY=%d GPC=%p setAuto=%p active=%p TileHit=%p GM=%p Appr=%p",
-        gIl2cppReady ? 1 : 0, cls_GamePlayCore, m_GPC_setAuto, fld_GPC_active, m_Tile_Hit, cls_GMTool, cls_ApprovalMgr];
+    gIl2cppReady = (cls_GamePlayCore != NULL && (m_FindObjs2 != NULL || m_FindObjs1 != NULL));
+    [diagOut appendFormat:@"READY=%d Find2=%p Find1=%p GPC=%p setAuto=%p TileHit=%p GM=%p Appr=%p",
+        gIl2cppReady ? 1 : 0, m_FindObjs2, m_FindObjs1, cls_GamePlayCore, m_GPC_setAuto, m_Tile_Hit, cls_GMTool, cls_ApprovalMgr];
     return gIl2cppReady;
 }
 
 // ============================================================================
-// Default menu.html (v2 — auto-overwrites v1 via marker tag, editable via 3105)
+// Default menu.html (v3 marker auto-upgrades old menu.html)
 // ============================================================================
 static NSString *default_menu_html(void) {
     return @""
-    "<!-- canxelo-mt-v2 -->\n"
+    "<!-- canxelo-mt-v3 -->\n"
     "<!doctype html><html><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
     "<style>"
@@ -282,42 +288,42 @@ static NSString *default_menu_html(void) {
     "button.blue{background:#0284c7;color:#fff;border-color:#38bdf8;}"
     "button.off{background:#7f1d1d;color:#fecaca;border-color:#ef4444;}"
     ".card{background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:7px;margin-bottom:6px;font-size:11px;}"
-    ".stat{display:flex;justify-content:space-between;color:#94a3b8;}"
+    ".stat{display:flex;justify-content:space-between;color:#94a3b8;margin:2px 0;}"
     ".stat b{color:#5eead4;}"
     "#log{background:#050810;border:1px solid #1e293b;border-radius:8px;padding:5px;height:130px;overflow:auto;white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:10px;color:#cbd5e1;}"
     "</style></head><body>"
-    "<h3><span>Canxelo MT3 IL2CPP v2</span><button onclick=\"send('hide')\" style='flex:0;padding:3px 10px'>X</button></h3>"
+    "<h3><span>Canxelo MT3 IL2CPP v3</span><button onclick=\"send('hide')\" style='flex:0;padding:3px 10px'>X</button></h3>"
     "<div class='row'>"
     "<button id='m0' onclick='setMode(0)'>OFF</button>"
     "<button id='m1' class='on' onclick='setMode(1)'>1. Engine AI</button>"
     "<button id='m2' onclick='setMode(2)'>2. Stealth 100%</button>"
     "</div>"
     "<div class='row'>"
-    "<button id='bStart' onclick='toggleStart()'>AutoStart: OFF</button>"
+    "<button id='bStart' class='on' onclick='toggleStart()'>AutoStart: ON</button>"
     "<button class='blue' onclick=\"send('openGM')\">GMTool / VIP</button>"
     "<button class='blue' onclick=\"send('openAppr')\">Dev AutoUI</button>"
     "</div>"
     "<div class='card'>"
-    "<div class='stat'><span>Engine IL2CPP: <b id='stIl2'>...</b></span><span>In-Match: <b id='stMatch'>NO</b></span></div>"
+    "<div class='stat'><span>IL2CPP: <b id='stIl2'>...</b></span><span>GamePlayCore: <b id='stMatch'>NO</b></span></div>"
     "<div class='stat'><span>_isAutoPlay: <b id='stAuto'>-</b></span><span>Stealth Hits: <b id='stHits'>0</b></span></div>"
     "</div>"
     "<div class='row'>"
     "<button onclick=\"send('dumpInfo')\">Dump Status</button>"
     "<button onclick=\"send('reload')\">Reload HTML</button>"
     "</div>"
-    "<div id='log'>[v2 IL2CPP] Khong can can chinh! Chon 1. Engine AI hoac 2. Stealth 100% roi vao bai nhac bat ky.</div>"
+    "<div id='log'>[v3] Fix FindObjectsOfType! Mac dinh bat 1. Engine AI — vao bai la tu danh luon ca not van veo/nhanh!</div>"
     "<script>"
-    "var curMode=1, autoStart=false;"
+    "var curMode=1, autoStart=true;"
     "function send(cmd,d){try{window.webkit.messageHandlers.canxeloBridge.postMessage(Object.assign({cmd:cmd},d||{}));}catch(e){}}"
     "function setMode(m){curMode=m;for(var i=0;i<3;i++){var b=document.getElementById('m'+i);b.className=(i===m)?(m===0?'off':'on'):'';}send('setMode',{mode:m});}"
     "function toggleStart(){autoStart=!autoStart;var b=document.getElementById('bStart');b.innerText='AutoStart: '+(autoStart?'ON':'OFF');b.className=autoStart?'on':'';send('setAutoStart',{enabled:autoStart});}"
     "window.setCanxeloLog=function(s){var el=document.getElementById('log');el.textContent=s;el.scrollTop=el.scrollHeight;};"
-    "window.updateMTStats=function(j){try{var o=JSON.parse(j);stIl2.innerText=o.il2?'OK':'WAIT';stMatch.innerText=o.match?'YES':'NO';stAuto.innerText=o.auto;stHits.innerText=o.hits;}catch(e){}};"
+    "window.updateMTStats=function(j){try{var o=JSON.parse(j);stIl2.innerText=o.il2?'OK':'WAIT';stMatch.innerText=o.match?'FOUND':'NO';stAuto.innerText=o.auto;stHits.innerText=o.hits;}catch(e){}};"
     "</script></body></html>";
 }
 
 // ============================================================================
-// CanxeloHost (IL2CPP Bot Engine + Floating Menu)
+// CanxeloHost
 // ============================================================================
 @interface CanxeloHost : NSObject <WKScriptMessageHandler>
 + (instancetype)sharedHost;
@@ -340,17 +346,13 @@ static NSString *default_menu_html(void) {
 + (instancetype)sharedHost {
     static CanxeloHost *inst = nil;
     static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        inst = [[CanxeloHost alloc] init];
-    });
+    dispatch_once(&onceToken, ^{ inst = [[CanxeloHost alloc] init]; });
     return inst;
 }
 
 - (instancetype)init {
     self = [super init];
-    if (self) {
-        _logLines = [NSMutableArray array];
-    }
+    if (self) { _logLines = [NSMutableArray array]; }
     return self;
 }
 
@@ -361,18 +363,13 @@ static NSString *default_menu_html(void) {
     return dir;
 }
 
-- (NSURL *)menuFileURL {
-    return [[self canxeloDirURL] URLByAppendingPathComponent:@"menu.html"];
-}
-
-- (NSURL *)logFileURL {
-    return [[self canxeloDirURL] URLByAppendingPathComponent:@"probe.log"];
-}
+- (NSURL *)menuFileURL { return [[self canxeloDirURL] URLByAppendingPathComponent:@"menu.html"]; }
+- (NSURL *)logFileURL  { return [[self canxeloDirURL] URLByAppendingPathComponent:@"probe.log"]; }
 
 - (void)ensureDefaultMenu {
     NSURL *u = [self menuFileURL];
     NSString *existing = [NSString stringWithContentsOfURL:u encoding:NSUTF8StringEncoding error:nil];
-    if (!existing || ![existing containsString:@"canxelo-mt-v2"]) {
+    if (!existing || ![existing containsString:@"canxelo-mt-v3"]) {
         [default_menu_html() writeToURL:u atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
 }
@@ -406,9 +403,7 @@ static NSString *default_menu_html(void) {
         for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
             if (scene.activationState == UISceneActivationStateForegroundActive && [scene isKindOfClass:[UIWindowScene class]]) {
                 UIWindowScene *ws = (UIWindowScene *)scene;
-                for (UIWindow *w in ws.windows) {
-                    if (w.isKeyWindow) return w;
-                }
+                for (UIWindow *w in ws.windows) { if (w.isKeyWindow) return w; }
                 if (ws.windows.firstObject) return ws.windows.firstObject;
             }
         }
@@ -419,9 +414,6 @@ static NSString *default_menu_html(void) {
 #pragma clang diagnostic pop
 }
 
-// ============================================================================
-// Per-frame IL2CPP Engine Bot Tick (60-120Hz on Unity/iOS Main Thread)
-// ============================================================================
 - (void)applyEngineAutoPlay:(Il2CppObject *)gpc enabled:(BOOL)en {
     if (!gpc || !unity_obj_alive(gpc)) return;
     uint8_t val = en ? 1 : 0;
@@ -438,7 +430,6 @@ static NSString *default_menu_html(void) {
 - (void)runStealthTick:(Il2CppObject *)gpc {
     if (!gpc || !fld_GPC_active || !m_Tile_Hit || !m_GetPos) return;
 
-    // Ensure _isAutoPlay stays false in Stealth mode!
     uint8_t curAuto = 0;
     if (fld_GPC_isAuto) {
         fn_field_get_value(gpc, fld_GPC_isAuto, &curAuto);
@@ -450,17 +441,13 @@ static NSString *default_menu_html(void) {
     if (fld_GPC_isEnded)   fn_field_get_value(gpc, fld_GPC_isEnded, &isEnded);
     if (!isPlaying || isEnded) return;
 
-    // Get exact engine Perfect Line Y
     float perfectY = -2.0f;
     if (m_GPC_perfY) {
         Il2CppException *exc = NULL;
         Il2CppObject *ret = fn_runtime_invoke(m_GPC_perfY, gpc, NULL, &exc);
-        if (!exc && ret) {
-            perfectY = *(float *)fn_object_unbox(ret);
-        }
+        if (!exc && ret) perfectY = *(float *)fn_object_unbox(ret);
     }
 
-    // Read GamePlayCore.activeTiles (System.Collections.Generic.List<TileBase>)
     Il2CppObject *listObj = NULL;
     fn_field_get_value(gpc, fld_GPC_active, &listObj);
     if (!listObj) return;
@@ -490,7 +477,6 @@ static NSString *default_menu_html(void) {
 
         uint8_t isHit = 0;
         if (fld_Tile_isHit) fn_field_get_value(tile, fld_Tile_isHit, &isHit);
-
         uint8_t reachedSync = 0;
         if (fld_Tile_sync) fn_field_get_value(tile, fld_Tile_sync, &reachedSync);
 
@@ -503,28 +489,41 @@ static NSString *default_menu_html(void) {
         if (exc || !posRet) continue;
         Vec3 pos = *(Vec3 *)fn_object_unbox(posRet);
 
+        Il2CppClass *tcls = fn_object_get_class(tile);
+        const char *tname = tcls ? fn_class_get_name(tcls) : NULL;
+
         if (!isHit) {
             if (reachedSync || pos.y <= (perfectY + gYMargin)) {
                 Vec3 hitPos = { pos.x, perfectY, pos.z };
-                uint8_t isAutoHit = 0; // FALSE = human hit!
+                uint8_t isAutoHit = 0;
                 void *args[2] = { &hitPos, &isAutoHit };
                 Il2CppException *hexc = NULL;
                 fn_runtime_invoke(m_Tile_Hit, tile, args, &hexc);
-                if (!hexc) {
-                    gStealthHits++;
+                if (!hexc) gStealthHits++;
+
+                // Handle swipe / curved tiles automatically
+                if (tcls) {
+                    const MethodInfo *mSwipeOk = fn_class_get_method_from_name(tcls, "OnSwipeSuccess", 0);
+                    if (mSwipeOk) {
+                        Il2CppException *sexc = NULL;
+                        fn_runtime_invoke(mSwipeOk, tile, NULL, &sexc);
+                        if (!sexc) gSwipeHits++;
+                    }
                 }
             }
-        } else {
-            // If it's a hit LongTile, complete it cleanly once its top reaches perfectY
-            Il2CppClass *tcls = fn_object_get_class(tile);
-            const char *tname = tcls ? fn_class_get_name(tcls) : NULL;
-            if (tname && strstr(tname, "TileLong") != NULL && m_Tile_GetYTop) {
+        } else if (tname && (strstr(tname, "TileLong") != NULL || strstr(tname, "Slider") != NULL)) {
+            if (m_Tile_GetYTop) {
                 Il2CppException *yexc = NULL;
                 Il2CppObject *yret = fn_runtime_invoke(m_Tile_GetYTop, tile, NULL, &yexc);
                 if (!yexc && yret) {
                     float yTop = *(float *)fn_object_unbox(yret);
-                    if (yTop <= perfectY + 0.05f) {
-                        const MethodInfo *mComp = fn_class_get_method_from_name(tcls, "CompleteTile", 0);
+                    if (yTop <= perfectY + 0.08f) {
+                        const MethodInfo *mSwipeOk = tcls ? fn_class_get_method_from_name(tcls, "OnSwipeSuccess", 0) : NULL;
+                        if (mSwipeOk) {
+                            Il2CppException *sexc = NULL;
+                            fn_runtime_invoke(mSwipeOk, tile, NULL, &sexc);
+                        }
+                        const MethodInfo *mComp = tcls ? fn_class_get_method_from_name(tcls, "CompleteTile", 0) : NULL;
                         if (mComp) {
                             Il2CppException *cexc = NULL;
                             fn_runtime_invoke(mComp, tile, NULL, &cexc);
@@ -553,61 +552,52 @@ static NSString *default_menu_html(void) {
         return;
     }
 
-    // Refresh GamePlayCore pointer every 0.4s or when stale
     if (!unity_obj_alive(gCachedGPC)) {
         gCachedGPC = NULL;
         gEngineApplied = NO;
-        if (now - gLastFindTime >= 0.4) {
+        if (now - gLastFindTime >= 0.35) {
             gLastFindTime = now;
-            gCachedGPC = find_object_of_type(typeObj_GPC);
+            gCachedGPC = find_first_object(typeObj_GPC, YES);
             if (gCachedGPC) {
-                [self appendLog:[NSString stringWithFormat:@"[MATCH] Found GamePlayCore @ %p (mode=%d)", gCachedGPC, gBotMode]];
+                [self appendLog:[NSString stringWithFormat:@"[MATCH] FOUND GamePlayCore @ %p (mode=%d)", gCachedGPC, gBotMode]];
             }
         }
     }
 
     if (!gCachedGPC) return;
 
-    // Optional AutoTap Start Tile
-    if (gAutoStartTile && m_SC_AutoStart && (now - gLastAutoStart) > 1.5) {
+    if (gAutoStartTile && m_SC_AutoStart && (now - gLastAutoStart) > 1.2) {
         uint8_t isPlaying = 0;
         if (fld_GPC_isPlaying) fn_field_get_value(gCachedGPC, fld_GPC_isPlaying, &isPlaying);
         if (!isPlaying) {
-            Il2CppObject *sc = find_object_of_type(typeObj_SC);
+            Il2CppObject *sc = find_first_object(typeObj_SC, YES);
             if (sc) {
                 gLastAutoStart = now;
                 Il2CppException *exc = NULL;
                 fn_runtime_invoke(m_SC_AutoStart, sc, NULL, &exc);
-                [self appendLog:@"[BOT] AutoTapTileStart triggered"];
             }
         }
     }
 
     if (gBotMode == 1) {
-        // Mode 1: Native Amanotes Engine AutoPlay!
         uint8_t curAuto = 0;
         if (fld_GPC_isAuto) fn_field_get_value(gCachedGPC, fld_GPC_isAuto, &curAuto);
         if (!curAuto || !gEngineApplied) {
             [self applyEngineAutoPlay:gCachedGPC enabled:YES];
             gEngineApplied = YES;
+            [self appendLog:@"[AI] GamePlayCore._isAutoPlay = TRUE applied!"];
         }
     } else if (gBotMode == 2) {
-        // Mode 2: Stealth IL2CPP Auto-Perfect (_isAutoPlay = false)
         [self runStealthTick:gCachedGPC];
-    } else {
-        if (gEngineApplied) {
-            [self applyEngineAutoPlay:gCachedGPC enabled:NO];
-            gEngineApplied = NO;
-        }
+    } else if (gEngineApplied) {
+        [self applyEngineAutoPlay:gCachedGPC enabled:NO];
+        gEngineApplied = NO;
     }
 }
 
-// ============================================================================
-// UI setup
-// ============================================================================
 - (void)start {
     [self ensureDefaultMenu];
-    [self appendLog:@"[INIT] Canxelo MT3 IL2CPP Engine Bot v2 loaded"];
+    [self appendLog:@"[INIT] Canxelo MT3 IL2CPP Engine Bot v3 loaded"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self tryInstallUI];
     });
@@ -661,7 +651,6 @@ static NSString *default_menu_html(void) {
     self.webView   = wv;
     [self reloadMenu];
 
-    // Start 60-120Hz CADisplayLink synced with Unity main thread
     self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(onDisplayLinkTick:)];
     [self.displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
 
@@ -680,8 +669,6 @@ static NSString *default_menu_html(void) {
             }
         }
     }];
-
-    [self appendLog:@"[UI] CX IL2CPP menu ready (default: Mode 1 Engine AI)"];
 }
 
 - (void)handlePan:(UIPanGestureRecognizer *)gr {
@@ -710,9 +697,6 @@ static NSString *default_menu_html(void) {
     [self.webView loadFileURL:[self menuFileURL] allowingReadAccessToURL:[self canxeloDirURL]];
 }
 
-// ============================================================================
-// JS -> Native bridge
-// ============================================================================
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
@@ -741,46 +725,46 @@ static NSString *default_menu_html(void) {
         gAutoStartTile = [body[@"enabled"] boolValue];
         [self appendLog:[NSString stringWithFormat:@"[BOT] AutoStart = %@", gAutoStartTile ? @"ON" : @"OFF"]];
     } else if ([cmd isEqualToString:@"openGM"]) {
-        if (!gIl2cppReady) { [self appendLog:@"[GM] IL2CPP not ready"]; return; }
-        Il2CppObject *gm = find_object_of_type(typeObj_GM);
+        Il2CppObject *gm = find_first_object(typeObj_GM, YES);
         if (gm && m_GM_Show) {
             Il2CppException *exc = NULL;
             fn_runtime_invoke(m_GM_Show, gm, NULL, &exc);
-            [self appendLog:[NSString stringWithFormat:@"[GM] ShowGM invoked (exc=%p)", exc]];
+            [self appendLog:[NSString stringWithFormat:@"[GM] ShowGM OK @ %p (exc=%p)", gm, exc]];
         } else {
-            [self appendLog:[NSString stringWithFormat:@"[GM] GMTool instance=%p method=%p", gm, m_GM_Show]];
+            [self appendLog:[NSString stringWithFormat:@"[GM] Not found (gm=%p)", gm]];
         }
     } else if ([cmd isEqualToString:@"openAppr"]) {
-        if (!gIl2cppReady) { [self appendLog:@"[APPR] IL2CPP not ready"]; return; }
-        Il2CppObject *ap = find_object_of_type(typeObj_Appr);
+        Il2CppObject *ap = find_first_object(typeObj_Appr, YES);
         if (ap) {
             Il2CppException *exc = NULL;
             if (m_Appr_Enable)   fn_runtime_invoke(m_Appr_Enable, ap, NULL, &exc);
             if (m_Appr_ShowCtrl) fn_runtime_invoke(m_Appr_ShowCtrl, ap, NULL, &exc);
-            [self appendLog:[NSString stringWithFormat:@"[APPR] ApprovalProcessManager enabled @ %p", ap]];
+            [self appendLog:[NSString stringWithFormat:@"[APPR] Enabled @ %p (exc=%p)", ap, exc]];
         } else {
             [[NSUserDefaults standardUserDefaults] setInteger:1 forKey:@"gm_tool_approval_process"];
             [[NSUserDefaults standardUserDefaults] synchronize];
-            [self appendLog:@"[APPR] Set gm_tool_approval_process=1 in UserDefaults (reopen app)"];
+            [self appendLog:@"[APPR] Set gm_tool_approval_process=1 (reopen app)"];
         }
     } else if ([cmd isEqualToString:@"dumpInfo"]) {
         NSMutableString *diag = [NSMutableString string];
         init_il2cpp(diag);
+        Il2CppObject *gpc = find_first_object(typeObj_GPC, YES);
+        if (gpc) gCachedGPC = gpc;
         BOOL alive = unity_obj_alive(gCachedGPC);
         uint8_t isAuto = 0, isPlay = 0;
         if (alive) {
             if (fld_GPC_isAuto)    fn_field_get_value(gCachedGPC, fld_GPC_isAuto, &isAuto);
             if (fld_GPC_isPlaying) fn_field_get_value(gCachedGPC, fld_GPC_isPlaying, &isPlay);
         }
-        [self appendLog:[NSString stringWithFormat:@"[DUMP] %@ | GPC=%p alive=%d play=%d auto=%d hits=%llu long=%llu",
-                         diag, gCachedGPC, alive, isPlay, isAuto, gStealthHits, gLongCompletes]];
+        [self appendLog:[NSString stringWithFormat:@"[DUMP] %@ | GPC=%p alive=%d play=%d auto=%d hits=%llu long=%llu swipe=%llu",
+                         diag, gCachedGPC, alive, isPlay, isAuto, gStealthHits, gLongCompletes, gSwipeHits]];
     }
 }
 
 @end
 
 __attribute__((constructor))
-static void canxelo_magictiles_v2_entry(void) {
+static void canxelo_magictiles_v3_entry(void) {
     @autoreleasepool {
         [[CanxeloHost sharedHost] start];
     }
